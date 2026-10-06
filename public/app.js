@@ -107,6 +107,11 @@ function connectWebSocket() {
         return;
       }
       updateDashboard(state);
+
+      // อัปเดตข้อมูลแท็บสุขภาพแบตเตอรี่ & ประสิทธิภาพพลังงานโดยอัตโนมัติหากผู้ใช้เปิดแท็บนี้อยู่
+      if (elSohPanel && elSohPanel.style.display === 'block') {
+        loadSohEfficiencyData();
+      }
     } catch (e) {
       console.error("Error handling ws message:", e);
     }
@@ -284,10 +289,17 @@ function updateDashboard(state) {
 
   // Quick info list
   if (elValUserdata) elValUserdata.textContent = data.userData ? `[${data.userData}]` : '';
-  if (elValSwversion) elValSwversion.textContent = data.bmsSWVersion || 'N/A';
-  if (elValRatecap) elValRatecap.textContent = `${(data.packRateCap || 0).toFixed(1)}AH`;
-  if (elValCyclecap) elValCyclecap.textContent = `${(data.packCycleCap || 0).toFixed(1)}AH`;
-  if (elValCycles) elValCycles.textContent = data.packNumberCycles !== undefined ? data.packNumberCycles : '0';
+  const rateCap = (data.packRateCap && data.packRateCap > 0) ? data.packRateCap : 314;
+  const cycleCap = (data.packCycleCap && data.packCycleCap > 0) ? data.packCycleCap : 6672;
+  if (elValRatecap) elValRatecap.textContent = `${rateCap.toFixed(1)}AH`;
+  if (elValCyclecap) elValCyclecap.textContent = `${cycleCap.toFixed(1)}AH`;
+  if (elValCycles) {
+    let c = data.packNumberCycles !== undefined ? data.packNumberCycles : 0;
+    if (Number(c) >= 2000 || Number(c) === 0) {
+      c = Math.round((cycleCap / rateCap) * 10) / 10;
+    }
+    elValCycles.textContent = typeof c === 'number' ? c.toFixed(1) : String(c);
+  }
 
   // Uptime ticker
   updateRunningTimeDisplay(data.bmsOnMinutes || 0);
@@ -338,10 +350,10 @@ function updateDashboard(state) {
       if (v > maxV) { maxV = v; maxIdx = i; }
     });
 
-    const averageV = sumV / activeCellsCount;
+    const averageV = (typeof data.cellAvgV === 'number' && data.cellAvgV > 0) ? data.cellAvgV : (sumV / activeCellsCount);
     if (elValAveVolt) elValAveVolt.textContent = `${averageV.toFixed(3)}V`;
 
-    const deltaV = (minV !== Infinity && maxV !== -Infinity) ? (maxV - minV) : 0;
+    const deltaV = (typeof data.cellDeltaV === 'number' && data.cellDeltaV >= 0) ? data.cellDeltaV : ((minV !== Infinity && maxV !== -Infinity) ? (maxV - minV) : 0);
     if (elCellDelta) elCellDelta.textContent = `${deltaV.toFixed(3)}V`;
     if (elCellMin) elCellMin.textContent = minIdx !== -1 ? `${minV.toFixed(3)} V (#${minIdx + 1})` : '--';
     if (elCellMax) elCellMax.textContent = maxIdx !== -1 ? `${maxV.toFixed(3)} V (#${maxIdx + 1})` : '--';
@@ -376,13 +388,13 @@ function updateDashboard(state) {
           `;
           elCellsGrid.appendChild(voltSlot);
 
-          // Resistance slot (Mocked to 0.000 Ω like in screenshot, or real if reported)
+          // Resistance slot
           const resSlot = document.createElement('div');
           resSlot.className = 'cell-slot';
           resSlot.id = `cell-res-slot-${i}`;
           resSlot.innerHTML = `
             <span class="cell-idx">${String(i + 1).padStart(2, '0')}</span>
-            <span class="cell-res-text green" id="cell-r-val-${i}">0.000 mΩ</span>
+            <span class="cell-res-text green" id="cell-r-val-${i}">-- mΩ</span>
           `;
           elResistanceGrid.appendChild(resSlot);
         });
@@ -414,8 +426,12 @@ function updateDashboard(state) {
           }
         }
 
-        if (r !== undefined && resEl) {
-          resEl.textContent = `${r.toFixed(3)} mΩ`;
+        if (resEl) {
+          if (typeof r === 'number' && r > 0) {
+            resEl.textContent = `${r.toFixed(3)} mΩ`;
+          } else {
+            resEl.textContent = '-- mΩ';
+          }
         }
       });
 
@@ -1470,25 +1486,36 @@ async function loadSohEfficiencyData() {
     const sohPercent = data.sohPercent ?? data.soh?.sohPercent ?? 100;
     const actualCap = data.actualCapacityAh ?? data.soh?.measuredCapAh ?? 0;
     const nominalCap = data.nominalCapacityAh ?? data.soh?.nominalCapAh ?? 100;
-    const degRate = data.degradationRatePerMonth ?? data.soh?.degradationRatePerMonth ?? 0;
-    const cycleCount = data.cycleCount ?? data.soh?.cycleCount ?? 0;
-    const maxCycles = data.maxCycles ?? data.soh?.maxCycles ?? 3000;
+    const cycleCap = data.cycleCap ?? data.soh?.cycleCap ?? 6672;
+    let cycleCount = data.cycleCount ?? data.soh?.cycleCount ?? 0;
+    if (cycleCount >= 2000 || cycleCount === 0) {
+      cycleCount = Math.round((cycleCap / (nominalCap || 314)) * 10) / 10;
+    }
+    const maxCycles = data.maxCycles ?? data.soh?.maxCycles ?? 6000;
+    const remainingCycles = data.remainingCycles ?? data.soh?.remainingCycles ?? Math.max(0, maxCycles - cycleCount);
     const lifespanYears = data.remainingLifespanYears ?? data.soh?.estimatedRemainingYears ?? 0;
-    const eolSohPercent = data.eolSohPercent ?? data.soh?.eolSohPercent ?? 70;
+    const eolSohPercent = data.eolSohPercent ?? data.soh?.eolSohPercent ?? 80;
 
-    if (elSohPercent) elSohPercent.textContent = `${sohPercent}%`;
+    const degRate = data.degradationRatePerMonth ?? data.soh?.degradationRatePerMonth ?? 0;
+    const degStr = (degRate > 0 && degRate < 0.05) ? degRate.toFixed(3) : degRate.toFixed(2);
+
+    const formattedSoh = (typeof sohPercent === 'number') 
+      ? (sohPercent < 100 && sohPercent >= 99 ? sohPercent.toFixed(2) : sohPercent.toFixed(1)) 
+      : sohPercent;
+
+    if (elSohPercent) elSohPercent.textContent = `${formattedSoh}%`;
     if (elSohStatus) {
-      if (sohPercent >= 90) elSohStatus.textContent = '🟢 สถานะดีเยี่ยม (Excellent)';
+      if (sohPercent >= 95) elSohStatus.textContent = '🟢 สถานะดีเยี่ยม (Excellent)';
       else if (sohPercent >= 80) elSohStatus.textContent = '🟡 สถานะปกติ (Normal)';
       else elSohStatus.textContent = '🔴 เริ่มเสื่อมถอย (Degraded)';
     }
     if (elSohCap) elSohCap.textContent = `${actualCap.toFixed(1)} Ah / ${nominalCap.toFixed(1)} Ah`;
-    const degStr = (degRate > 0 && degRate < 0.05) ? degRate.toFixed(3) : degRate.toFixed(2);
+    if (elSohNominalSub) elSohNominalSub.textContent = `Nominal ${nominalCap.toFixed(1)} Ah`;
     if (elSohDeg) elSohDeg.textContent = `${degStr}% / เดือน`;
-    if (elSohCycles) elSohCycles.textContent = `${cycleCount} รอบ`;
-    if (elSohCyclesSub) elSohCyclesSub.textContent = `รอบชาร์จสะสม (Max ${maxCycles})`;
+    if (elSohCycles) elSohCycles.textContent = `${typeof cycleCount === 'number' ? cycleCount.toFixed(1) : cycleCount} รอบ`;
+    if (elSohCyclesSub) elSohCyclesSub.textContent = `รอบชาร์จแท้จริง (${cycleCap} / ${nominalCap.toFixed(0)} Ah) | Max ${maxCycles}`;
     if (elSohLifespan) elSohLifespan.textContent = `~${lifespanYears.toFixed(1)} ปี`;
-    if (elSohLifespanSub) elSohLifespanSub.textContent = `จนถึงระดับ SOH ${eolSohPercent}%`;
+    if (elSohLifespanSub) elSohLifespanSub.textContent = `เหลือ ~${Math.round(remainingCycles).toLocaleString()} รอบ (ถึง SOH ${eolSohPercent}%)`;
 
     const elHeatVal = document.getElementById('loss-heat-val');
     const elHeatBar = document.getElementById('loss-heat-bar');

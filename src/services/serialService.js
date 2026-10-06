@@ -11,6 +11,7 @@ try {
 const { state, getCurrentState } = require('../state');
 const { broadcast } = require('../controllers/wsController');
 const { startPollingLoop, stopPollingLoop } = require('./pollService');
+const config = require('../config');
 
 // Initialize Serial Connection (Modbus RTU)
 function initSerialConnection() {
@@ -127,12 +128,26 @@ async function autoDiscoverBmsPort() {
           }
 
           const request = buildModbusRequest(MODBUS_SLAVE_ID, 0x1290, 2);
-          const expectedLen = 9; // 1 slave + 1 func + 1 byteCount + 4 data + 2 crc
+          const expectedByteCount = 4; // 2 regs * 2 bytes
+          const expectedLen = 5 + expectedByteCount; // 9 bytes: 1 slave + 1 func + 1 byteCount + 4 data + 2 crc
           let responseData = Buffer.alloc(0);
 
           dataListener = (data) => {
             responseData = Buffer.concat([responseData, data]);
-            if (responseData.length >= expectedLen) {
+
+            let headerIdx = -1;
+            for (let i = 0; i <= responseData.length - 3; i++) {
+              if (responseData[i] === MODBUS_SLAVE_ID && responseData[i + 1] === 0x03 && responseData[i + 2] === expectedByteCount) {
+                headerIdx = i;
+                break;
+              }
+            }
+
+            if (headerIdx > 0) {
+              responseData = responseData.slice(headerIdx);
+            }
+
+            if (headerIdx !== -1 && responseData.length >= expectedLen) {
               const regs = parseModbusResponse(responseData.slice(0, expectedLen), MODBUS_SLAVE_ID);
               if (regs && regs.length >= 2) {
                 resolved = true;
@@ -156,7 +171,7 @@ async function autoDiscoverBmsPort() {
               cleanUpTest();
               resolve(false);
             }
-          }, 600);
+          }, 1000);
         });
       });
 
@@ -167,6 +182,14 @@ async function autoDiscoverBmsPort() {
         initSerialConnection();
         return true;
       }
+    }
+
+    if (config.SERIAL_PORT && ports.includes(config.SERIAL_PORT)) {
+      console.log(`[Auto-Detect] Probing timed out, but port ${config.SERIAL_PORT} is configured in .env. Connecting...`);
+      state.serialPortPath = config.SERIAL_PORT;
+      state.isSimulationMode = false;
+      initSerialConnection();
+      return true;
     }
 
     console.log("[Auto-Detect] ❌ No responsive JK BMS found. Defaulting to SIMULATION mode.");

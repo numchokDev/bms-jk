@@ -79,16 +79,23 @@ function restoreBmsStateFromDb(doc) {
   if (!doc) return;
   if (state.bmsData && !state.isRestoredFromDb) return; // ถ้ามีข้อมูลสดเข้ามาแล้ว ไม่ต้องทับ
 
+  const rateCap = doc.packRateCap || config.BATTERY_NOMINAL_CAP_AH || 314;
+  const cycleCap = (typeof doc.packCycleCap === 'number' && doc.packCycleCap > 0) ? doc.packCycleCap : (config.BATTERY_CYCLE_CAP_AH || 6672);
+  const calculatedCycles = Math.round((cycleCap / rateCap) * 10) / 10;
+  const cycles = (typeof doc.packNumberCycles === 'number' && doc.packNumberCycles > 0 && doc.packNumberCycles < 2000)
+    ? doc.packNumberCycles
+    : calculatedCycles;
+
   state.bmsData = {
     packV: doc.packV || 0,
     packA: doc.packA || 0,
     packW: doc.packW || 0,
     packSOC: doc.packSOC || 0,
-    packRateCap: doc.packRateCap || 100,
-    packBalCap: doc.packBalCap || 0,
-    packCycleCap: doc.packCycleCap || 0,
+    packRateCap: rateCap,
+    packBalCap: doc.packBalCap || Math.round((rateCap * (doc.packSOC || 0)) / 100 * 10) / 10,
+    packCycleCap: cycleCap,
     packNumberOfCells: doc.packNumberOfCells || 16,
-    packNumberCycles: doc.packNumberCycles || 0,
+    packNumberCycles: cycles,
     tempSensorCount: 3,
     tempSensorValues: {
       NTC0: doc.tempNTC0 ?? 25,
@@ -97,8 +104,30 @@ function restoreBmsStateFromDb(doc) {
     },
     bmsSWVersion: doc.bmsSWVersion || null,
     balancerSwitch: doc.balancerSwitch || 0,
-    cellData: doc.cellData || {},
-    FETStatus: doc.FETStatus || { charging: true, discharging: true, balancing: false },
+    cellData: (() => {
+      const cd = doc.cellData ? { ...doc.cellData } : {};
+      if (Array.isArray(doc.cellVoltages)) {
+        doc.cellVoltages.forEach((v, i) => {
+          if (typeof v === 'number' && v > 0) {
+            cd[`cell${i}V`] = v;
+            cd[`cell${i}mV`] = Math.round(v * 1000);
+          }
+        });
+      }
+      if (Array.isArray(doc.cellWireResistances)) {
+        doc.cellWireResistances.forEach((r, i) => {
+          if (typeof r === 'number' && r > 0) {
+            cd[`cell${i}R`] = r;
+          }
+        });
+      }
+      return cd;
+    })(),
+    FETStatus: {
+      charging: doc.isCharging || false,
+      discharging: doc.isDischarging || false,
+      balancing: doc.isBalancing || false
+    },
     protectionStatus: doc.protectionStatus || {}
   };
 

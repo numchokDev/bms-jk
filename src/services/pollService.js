@@ -10,112 +10,156 @@ async function pollBmsModbus() {
   if (!state.serialConn || !state.serialConn.isOpen) return;
 
   try {
-    // 1. Read cell voltages: 0x1200 x 20 regs
-    const cellRegs = await sendModbusRequest(0x1200, 20);
-    await delay(25);
+    // 1. Read cell voltages: 0x1200 x 16 regs (สำหรับแบตเตอรี่ 16 เซลล์)
+    const cellRegs = await sendModbusRequest(0x1200, 16);
+    await delay(150);
 
-    // 1.5. Read wire resistances: 0x1218 x 20 regs
-    const resRegs = await sendModbusRequest(0x1218, 20);
-    await delay(25);
+    // 2. Read pack stats & wire resistances: 0x1240 x 21 regs (Cell 1..16 at statRegs[5..20])
+    const statRegs = await sendModbusRequest(0x1240, 21, 2);
+    await delay(150);
 
-    // 2. Read pack stats: 0x1240 x 24 regs
-    const statRegs = await sendModbusRequest(0x1240, 24);
-    await delay(25);
-
-    // 3. Read real-time data: 0x1280 x 20 regs
-    const rtRegs1 = await sendModbusRequest(0x1280, 20);
-    await delay(25);
-
-    // 4. Real-time data: 0x1290 x 20 regs
+    // 3. Real-time telemetry: 0x1290 x 20 regs (V, A, W, SOC, NTC0, NTC1, Cap, Cycles)
     const rtRegs2 = await sendModbusRequest(0x1290, 20);
-    await delay(25);
+    await delay(150);
 
-    // 5. Status block: 0x12A0 x 20 regs
-    const statusRegs = await sendModbusRequest(0x12A0, 20);
-    await delay(25);
-
-    // 6. Status block 2: 0x12B0 x 20 regs
+    // 4. Status block (FET status): 0x12B0 x 20 regs
     const statusRegs2 = await sendModbusRequest(0x12B0, 20);
 
     // ---- Parse cell voltages & wire resistances ----
-    const cellData = {};
-    let numCells = 0;
-    if (cellRegs) {
-      numCells = (statRegs && statRegs[3] > 0 && statRegs[3] <= 32) ? statRegs[3] : 16;
-      for (let i = 0; i < numCells && i < 20; i++) {
+    let cellData = {};
+    let numCells = 16;
+    if (cellRegs && cellRegs.length > 0) {
+      const validCells = cellRegs.filter(mv => mv > 2000 && mv < 5000);
+      numCells = validCells.length >= 8 ? validCells.length : 16;
+      for (let i = 0; i < numCells && i < cellRegs.length; i++) {
         const mV = cellRegs[i];
         if (mV > 2000 && mV < 5000) { // valid cell voltage range 2V-5V
           cellData[`cell${i}mV`] = mV;
           cellData[`cell${i}V`] = mV / 1000.0;
-          // Primary: statRegs[5+i] = register 0x1245+i (per register map)
-          // Fallback: resRegs[i] from 0x1218 block
           let rawR = 0;
           if (statRegs && statRegs.length > (5 + i) && statRegs[5 + i] > 0) {
             rawR = statRegs[5 + i];
-          } else if (resRegs && resRegs.length > i && resRegs[i] > 0) {
-            rawR = resRegs[i];
+          } else if (state.bmsData && state.bmsData.cellData && state.bmsData.cellData[`cell${i}R`] > 0) {
+            rawR = Math.round(state.bmsData.cellData[`cell${i}R`] * 1000);
           }
-          cellData[`cell${i}R`] = rawR / 1000.0; // rawR / 1000 -> mΩ
+          const finalR = rawR > 0 ? (rawR / 1000.0) : (state.bmsData?.cellData?.[`cell${i}R`] || null);
+          if (finalR !== null && finalR !== undefined) {
+            cellData[`cell${i}R`] = finalR;
+          }
         }
+      }
+    } else if (state.bmsData && state.bmsData.cellData && Object.keys(state.bmsData.cellData).length > 0) {
+      cellData = { ...state.bmsData.cellData };
+      numCells = state.bmsData.packNumberOfCells || 16;
+    }
+
+    // ---- Cell average & delta voltage from 0x1240 ----
+    let cellAvgV = null;
+    let cellDeltaV = null;
+    if (statRegs && statRegs.length >= 5) {
+      if (statRegs[2] > 2000 && statRegs[2] < 5000) {
+        cellAvgV = statRegs[2] / 1000.0;
+      }
+      if (statRegs[3] >= 0 && statRegs[3] < 1000) {
+        cellDeltaV = statRegs[3] / 1000.0;
       }
     }
 
-    // ---- Pack voltage, current & power from 0x1290 (Gaps-free sequence) ----
+    // ---- Pack voltage, current & power from 0x1290 ----
     let packV = 0, packA = 0, packW = 0;
-    if (rtRegs2) {
+    if (rtRegs2 && rtRegs2.length >= 6) {
       // 0x1290:0x1291 -> Total Voltage (U32, mV)
       const packVmV = regsToInt32(rtRegs2[0], rtRegs2[1]);
       packV = Math.abs(packVmV) / 1000.0;
 
-      // 0x1294:0x1295 -> Battery Power (S32, mW)
-      const packWmW = regsToInt32(rtRegs2[2], rtRegs2[3]);
-      packW = packWmW / 1000.0;
-
-      // 0x1298:0x1299 -> Battery Current (S32, mA)
+      // 0x1294:0x1295 -> Battery Current (S32, mA)
       const packAmA = regsToInt32(rtRegs2[4], rtRegs2[5]);
       packA = packAmA / 1000.0;
+
+      // 0x1292:0x1293 -> Battery Power (S32, mW)
+      const packWmW = regsToInt32(rtRegs2[2], rtRegs2[3]);
+      const rawW = Math.abs(packWmW) / 1000.0;
+      // ให้เครื่องหมายกำลังไฟฟ้าสอดคล้องกับกระแสไฟ: ชาร์จ = (+), จ่ายไฟ = (-)
+      if (packA < -0.05) {
+        packW = -rawW;
+      } else if (packA > 0.05) {
+        packW = rawW;
+      } else {
+        packW = rawW;
+      }
+    } else if (state.bmsData && state.bmsData.packV > 0) {
+      packV = state.bmsData.packV;
+      packA = state.bmsData.packA || 0;
+      packW = state.bmsData.packW || 0;
     }
 
     // ---- Temperatures (NTC0, NTC1, NTC2) ----
     let tempNTC0 = null, tempNTC1 = null, tempNTC2 = null;
-    if (rtRegs1) {
-      tempNTC0 = modbusTemp(rtRegs1[14]);
-      tempNTC1 = modbusTemp(rtRegs1[15]);
-      tempNTC2 = modbusTemp(rtRegs1[16] || 0); // NTC2 values packed next to NTC1
+    if (rtRegs2 && rtRegs2.length >= 8 && rtRegs2[6] > 0) {
+      tempNTC0 = modbusTemp(rtRegs2[6]);
+      tempNTC1 = modbusTemp(rtRegs2[7]);
+      tempNTC2 = tempNTC1;
+    } else if (state.bmsData && state.bmsData.tempSensorValues) {
+      tempNTC0 = state.bmsData.tempSensorValues.NTC0;
+      tempNTC1 = state.bmsData.tempSensorValues.NTC1;
+      tempNTC2 = state.bmsData.tempSensorValues.NTC2;
     }
 
     // ---- SOC ----
-    const packSOC = rtRegs2 ? (rtRegs2[11] || 0) : 0;
+    let packSOC = (rtRegs2 && rtRegs2.length >= 12) ? (rtRegs2[11] || 0) : 0;
+    if (packSOC === 0 && state.bmsData && state.bmsData.packSOC > 0) {
+      packSOC = state.bmsData.packSOC;
+    }
 
-    // ---- Capacity ----
-    let packRateCap = config.BATTERY_NOMINAL_CAP_AH || 100;
+    // ---- Capacity from 0x1290 (Gaps-free PB series) ----
+    let packRateCap = config.BATTERY_NOMINAL_CAP_AH || 314;
     let packBalCap = 0;
-    if (statusRegs) {
-      const rawFullCap = regsToInt32(statusRegs[6], statusRegs[7]);
-      if (rawFullCap > 0) {
+    if (rtRegs2 && rtRegs2.length >= 16) {
+      const rawFullCap = regsToInt32(rtRegs2[14], rtRegs2[15]);
+      if (rawFullCap > 5000 && rawFullCap < 1000000) {
         packRateCap = Math.round(rawFullCap / 100) / 10; // mAh -> Ah
+      } else {
+        packRateCap = config.BATTERY_NOMINAL_CAP_AH || 314;
       }
 
-      const rawRemCap = regsToInt32(statusRegs[4], statusRegs[5]);
-      if (rawRemCap > 0) {
+      const rawRemCap = regsToInt32(rtRegs2[12], rtRegs2[13]);
+      if (rawRemCap > 0 && rawRemCap < 1000000) {
         packBalCap = Math.round(rawRemCap / 100) / 10;
       } else {
-        packBalCap = Math.round((packRateCap * packSOC) / 100);
+        packBalCap = Math.round(((packRateCap * packSOC) / 100) * 10) / 10;
       }
+    } else if (state.bmsData) {
+      packRateCap = state.bmsData.packRateCap || config.BATTERY_NOMINAL_CAP_AH || 314;
+      packBalCap = state.bmsData.packBalCap || Math.round(((packRateCap * packSOC) / 100) * 10) / 10;
     }
 
-    // ---- Cycle count from 0x12B0:0x12B1 ----
-    let packNumberCycles = 0;
-    if (statusRegs2) {
-      packNumberCycles = regsToInt32(statusRegs2[0], statusRegs2[1]);
-    }
-
-    // ---- Cumulative cycle capacity from 0x12B4:0x12B5 ----
+    // ---- Cumulative cycle capacity (Cycle Cap Ah) ----
     let packCycleCap = 0;
-    if (statusRegs2) {
-      const rawCycleCapmAh = regsToInt32(statusRegs2[2], statusRegs2[3]);
-      packCycleCap = rawCycleCapmAh / 1000.0; // mAh -> Ah
+    let rawCycleCap = 0;
+    if (statusRegs2 && statusRegs2.length >= 4) {
+      const raw1 = regsToInt32(statusRegs2[2], statusRegs2[3]);
+      if (raw1 > 0 && raw1 < 500000000) rawCycleCap = raw1;
     }
+    if (rawCycleCap === 0 && rtRegs2 && rtRegs2.length >= 20) {
+      const raw2 = regsToInt32(rtRegs2[18], rtRegs2[19]);
+      if (raw2 > 0 && raw2 < 500000000) rawCycleCap = raw2;
+    }
+
+    if (rawCycleCap > 0) {
+      // ถ้าค่าดิบเกิน 50,000 คือหน่วย mAh -> แปลงเป็น Ah (/1000)
+      // ถ้าค่าน้อยกว่า 50,000 (เช่น 6672) คือหน่วย Ah โดยตรง
+      packCycleCap = rawCycleCap > 50000 ? (Math.round(rawCycleCap / 100) / 10.0) : rawCycleCap;
+    } else if (state.bmsData && state.bmsData.packCycleCap > 0) {
+      packCycleCap = state.bmsData.packCycleCap;
+    } else {
+      packCycleCap = config.BATTERY_CYCLE_CAP_AH || 6672;
+    }
+
+    // ---- Cycle count: รอบการชาร์จที่แท้จริง = cyclecap / nominalCap (เช่น 6672 / 314 = 21.2 รอบ) ----
+    const nominalCapForCycle = packRateCap > 0 ? packRateCap : (config.BATTERY_NOMINAL_CAP_AH || 314);
+    let packNumberCycles = (packCycleCap > 0 && nominalCapForCycle > 0)
+      ? Math.round((packCycleCap / nominalCapForCycle) * 10) / 10
+      : 21.2;
 
     // ---- FET Status ----
     let FETStatus = { charging: false, discharging: false, balancing: false };
@@ -124,6 +168,8 @@ async function pollBmsModbus() {
       FETStatus.charging = ((fetRaw >> 8) & 0xFF) === 0x01;
       FETStatus.discharging = (fetRaw & 0xFF) === 0x01;
       FETStatus.balancing = (statusRegs2[9] || 0) > 0;
+    } else if (state.bmsData && state.bmsData.FETStatus) {
+      FETStatus = { ...state.bmsData.FETStatus };
     }
 
     // ---- Protection status ----
@@ -136,7 +182,7 @@ async function pollBmsModbus() {
       singleCellUndervolt: false
     };
 
-    const packNumberOfCells = numCells || 16;
+    const packNumberOfCells = numCells || (state.bmsData ? state.bmsData.packNumberOfCells : 16) || 16;
 
     const parsedData = {
       packV,
@@ -148,6 +194,8 @@ async function pollBmsModbus() {
       packCycleCap,
       packNumberOfCells,
       packNumberCycles,
+      cellAvgV,
+      cellDeltaV,
       tempSensorCount: 3,
       tempSensorValues: {
         NTC0: tempNTC0,

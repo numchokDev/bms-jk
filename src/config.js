@@ -16,15 +16,16 @@ module.exports = {
   DEFAULT_BAUD_RATE: baudRateStr ? parseInt(baudRateStr, 10) : 115200,
   MODBUS_SLAVE_ID: slaveIdStr ? parseInt(slaveIdStr, 10) : 1,
   POLL_INTERVAL_MS: pollIntervalStr ? parseInt(pollIntervalStr, 10) : 15000,
-  MODBUS_TIMEOUT_MS: timeoutStr ? parseInt(timeoutStr, 10) : 400,
+  MODBUS_TIMEOUT_MS: timeoutStr ? parseInt(timeoutStr, 10) : 600,
   DB_PATH: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'bms_log.db'),
   LOG_RETENTION_DAYS: retentionDaysStr ? parseInt(retentionDaysStr, 10) : 30,
 
   // Battery & Health Configuration
-  BATTERY_NOMINAL_CAP_AH: process.env.BATTERY_NOMINAL_CAP_AH ? parseFloat(process.env.BATTERY_NOMINAL_CAP_AH) : 100,
-  BATTERY_MAX_CYCLES: process.env.BATTERY_MAX_CYCLES ? parseInt(process.env.BATTERY_MAX_CYCLES, 10) : 3000,
-  BATTERY_EOL_SOH: process.env.BATTERY_EOL_SOH ? parseFloat(process.env.BATTERY_EOL_SOH) : 70,
-  BATTERY_CYCLES_PER_MONTH: process.env.BATTERY_CYCLES_PER_MONTH ? parseFloat(process.env.BATTERY_CYCLES_PER_MONTH) : 15,
+  BATTERY_NOMINAL_CAP_AH: process.env.BATTERY_NOMINAL_CAP_AH ? parseFloat(process.env.BATTERY_NOMINAL_CAP_AH) : 314,
+  BATTERY_MAX_CYCLES: process.env.BATTERY_MAX_CYCLES ? parseInt(process.env.BATTERY_MAX_CYCLES, 10) : 6000,
+  BATTERY_EOL_SOH: process.env.BATTERY_EOL_SOH ? parseFloat(process.env.BATTERY_EOL_SOH) : 80,
+  BATTERY_CYCLES_PER_MONTH: process.env.BATTERY_CYCLES_PER_MONTH ? parseFloat(process.env.BATTERY_CYCLES_PER_MONTH) : 30,
+  BATTERY_CYCLE_CAP_AH: process.env.BATTERY_CYCLE_CAP_AH ? parseFloat(process.env.BATTERY_CYCLE_CAP_AH) : 6672,
 
   // Electricity Tariff Configuration (THB / kWh)
   ELECTRICITY_RATE_THB: process.env.ELECTRICITY_RATE_THB ? parseFloat(process.env.ELECTRICITY_RATE_THB) : 4.5,

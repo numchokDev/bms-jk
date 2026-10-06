@@ -53,19 +53,63 @@ function regsToInt32(hi, lo) {
   return u32 > 0x7FFFFFFF ? u32 - 0x100000000 : u32;
 }
 
-function sendModbusRequest(regBase, count) {
+function sendModbusRequestOnce(regBase, count) {
   return new Promise((resolve) => {
     if (!state.serialConn || !state.serialConn.isOpen) { resolve(null); return; }
 
+    // Flush/drain any stale residual bytes from serial stream before sending
+    try {
+      if (typeof state.serialConn.flush === 'function') {
+        state.serialConn.flush(() => {});
+      } else if (typeof state.serialConn.read === 'function') {
+        state.serialConn.read();
+      }
+    } catch (_) {}
+
     let responseData = Buffer.alloc(0);
-    const expectedLen = 5 + count * 2; // 1(slave) + 1(func) + 1(byteCount) + count*2 + 2(crc)
+    const expectedByteCount = count * 2;
+    const fullFrameLen = 5 + expectedByteCount; // 1(slave) + 1(func) + 1(byteCount) + count*2 + 2(crc)
 
     const dataListener = (data) => {
       responseData = Buffer.concat([responseData, data]);
-      if (responseData.length >= expectedLen) {
-        cleanup();
-        const regs = parseModbusResponse(responseData.slice(0, expectedLen), MODBUS_SLAVE_ID);
-        resolve(regs);
+
+      // Robust frame alignment: scan for valid Modbus RTU header [MODBUS_SLAVE_ID, 0x03, expectedByteCount] or exception [MODBUS_SLAVE_ID, 0x83]
+      let headerIdx = -1;
+      for (let i = 0; i <= responseData.length - 3; i++) {
+        if (responseData[i] === MODBUS_SLAVE_ID) {
+          if (responseData[i + 1] === 0x03 && responseData[i + 2] === expectedByteCount) {
+            headerIdx = i;
+            break;
+          }
+          if (responseData[i + 1] === 0x83) {
+            headerIdx = i;
+            break;
+          }
+        }
+      }
+
+      if (headerIdx > 0) {
+        // Discard stale leading bytes from previous timed-out frames
+        responseData = responseData.slice(headerIdx);
+      }
+
+      if (headerIdx !== -1) {
+        if (responseData[1] === 0x83 && responseData.length >= 5) {
+          cleanup();
+          // Modbus exception 04 = Slave Device Busy
+          if (responseData[2] !== 4) {
+            console.warn(`Modbus exception received for reg 0x${regBase.toString(16)}:`, responseData[2]);
+          }
+          resolve(null);
+          return;
+        }
+
+        if (responseData.length >= fullFrameLen) {
+          cleanup();
+          const frame = responseData.slice(0, fullFrameLen);
+          const regs = parseModbusResponse(frame, MODBUS_SLAVE_ID);
+          resolve(regs);
+        }
       }
     };
 
@@ -92,6 +136,20 @@ function sendModbusRequest(regBase, count) {
       }
     });
   });
+}
+
+async function sendModbusRequest(regBase, count, maxRetries = 1) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const result = await sendModbusRequestOnce(regBase, count);
+    if (result !== null) {
+      return result;
+    }
+    if (attempt < maxRetries) {
+      // 150ms backoff delay allows the JK BMS MCU to finish internal ADC/processing and clear its UART buffer
+      await new Promise(r => setTimeout(r, 150));
+    }
+  }
+  return null;
 }
 
 module.exports = {

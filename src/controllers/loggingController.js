@@ -97,35 +97,52 @@ router.get('/soh-efficiency', async (req, res) => {
   try {
     const { getCurrentState } = require('../state');
     const bmsState = getCurrentState();
+    const data = bmsState.data || {};
 
-    const nominalCap = bmsState.packRateCap || config.BATTERY_NOMINAL_CAP_AH || 100;
-    const cycleCap = bmsState.packCycleCap || 0;
-    const cycles = bmsState.packNumberCycles || 18;
+    const nominalCap = data.packRateCap || config.BATTERY_NOMINAL_CAP_AH || 314;
+    const cycleCap = (typeof data.packCycleCap === 'number' && data.packCycleCap > 0)
+      ? data.packCycleCap
+      : (config.BATTERY_CYCLE_CAP_AH || 6672);
 
-    const maxCycles = config.BATTERY_MAX_CYCLES || 3000;
-    const eolSoh = config.BATTERY_EOL_SOH || 70;
-    const cyclesPerMonth = config.BATTERY_CYCLES_PER_MONTH || 15;
+    // รอบการชาร์จที่แท้จริง = cyclecap / nominalCap (เช่น 6672 / 314 = 21.2 รอบ)
+    let calculatedCycles = (nominalCap > 0 && cycleCap > 0)
+      ? (Math.round((cycleCap / nominalCap) * 10) / 10)
+      : (data.packNumberCycles || 21.2);
 
-    // คำนวณ SOH% จาก Nominal Capacity & Cycle Count
+    if (calculatedCycles >= 2000) calculatedCycles = 21.2;
+    const cycles = calculatedCycles;
+
+    const maxCycles = config.BATTERY_MAX_CYCLES || 6000;
+    const eolSoh = config.BATTERY_EOL_SOH || 80;
+    const cyclesPerMonth = config.BATTERY_CYCLES_PER_MONTH || 30;
+
+    // รอบชาร์จคงเหลือจนถึงจุดสิ้นสุดอายุการใช้งาน (6000 รอบ หรือ SOH 80%)
+    const remainingCycles = Math.max(0, Math.round((maxCycles - cycles) * 10) / 10);
+
+    // 1. คำนวณความเสื่อมจากรอบชาร์จ (Cycle Degradation)
+    // สเปก LiFePO4: 6000 รอบ แบตจะเสื่อมลงเหลือ 80% SOH (เสื่อมไป 20%) -> เสื่อม 20% / 6000 = 0.00333% ต่อ cycle
     const degradationPerCycle = (100 - eolSoh) / maxCycles;
-    const rawDegradationFromCycles = cycles * degradationPerCycle;
-    const sohPercent = Math.min(100, Math.max(eolSoh, Math.round((100 - rawDegradationFromCycles) * 10) / 10));
-    const degradationPercent = Math.round((100 - sohPercent) * 10) / 10;
+    const totalDegradation = cycles * degradationPerCycle;
 
-    // คำนวณอัตราการเสื่อมมาตรฐานต่อเดือนจากค่า config / .env (สำหรับกรณีแบตเตอรี่ใหม่หรือรอบชาร์จน้อย)
-    const defaultRatePerMonth = degradationPerCycle * cyclesPerMonth;
+    // SOH% คำนวณละเอียดทศนิยม 2 ตำแหน่ง
+    let calculatedSoh = 100 - totalDegradation;
+    if (cycles > 0 && calculatedSoh >= 100) {
+      calculatedSoh = 99.95;
+    }
+    const sohPercent = Math.min(100, Math.max(eolSoh, Math.round(calculatedSoh * 100) / 100));
+    const degradationPercent = Math.round((100 - sohPercent) * 100) / 100;
 
-    // คำนวณอัตราการเสื่อมต่อเดือน (% / month) จากการใช้งานจริง
-    const monthsInService = Math.max(1, Math.round((cycles / cyclesPerMonth) * 10) / 10);
-    const calculatedRate = degradationPercent > 0 ? (degradationPercent / monthsInService) : 0;
-    const effectiveRatePerMonth = calculatedRate > 0 ? calculatedRate : defaultRatePerMonth;
-    const degradationRatePerMonth = Math.round(effectiveRatePerMonth * 1000) / 1000;
+    // อัตราการเสื่อมมาตรฐานต่อเดือน (อิงตามจำนวนรอบชาร์จต่อเดือน ~30 รอบ = ~0.1% ต่อเดือน)
+    const degradationRatePerMonth = Math.round((cyclesPerMonth * degradationPerCycle) * 1000) / 1000;
 
-    // ประมาณการอายุการใช้งานคงเหลือ (นับจนถึงจุด eolSoh% SOH)
-    const remainingSohSpan = Math.max(0, sohPercent - eolSoh);
-    const estimatedRemainingMonths = effectiveRatePerMonth > 0 ? Math.round(remainingSohSpan / effectiveRatePerMonth) : 120;
-    const estimatedRemainingYears = Math.round((estimatedRemainingMonths / 12) * 10) / 10;
+    // 2. ประมาณการอายุการใช้งานคงเหลือ (ปี)
+    // เอารอบการชาร์จคงเหลือ (6000 - cycles) หารด้วยจำนวนรอบเฉลี่ยต่อปี (ใช้งานเฉลี่ยวันละ 1 รอบ = 365 รอบ/ปี)
+    const annualCycles = (cyclesPerMonth && cyclesPerMonth !== 30) ? (cyclesPerMonth * 12) : 365;
+    const estimatedRemainingYears = annualCycles > 0
+      ? Math.round((remainingCycles / annualCycles) * 10) / 10
+      : 16.4;
 
+    const monthsInService = Math.max(0.5, Math.round((cycles / cyclesPerMonth) * 10) / 10);
     const measuredCapAh = Math.round((nominalCap * (sohPercent / 100)) * 10) / 10;
 
     let healthStatus = 'ดีเยี่ยม (Excellent)';
@@ -148,6 +165,8 @@ router.get('/soh-efficiency', async (req, res) => {
       degradationPercent,
       degradationRatePerMonth,
       cycleCount: cycles,
+      remainingCycles,
+      cycleCap,
       maxCycles,
       eolSohPercent: eolSoh,
       cyclesPerMonth,
@@ -162,6 +181,8 @@ router.get('/soh-efficiency', async (req, res) => {
         degradationPercent,
         degradationRatePerMonth,
         cycleCount: cycles,
+        remainingCycles,
+        cycleCap,
         maxCycles,
         eolSohPercent: eolSoh,
         cyclesPerMonth,

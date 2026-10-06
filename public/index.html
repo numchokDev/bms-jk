@@ -453,11 +453,16 @@
 
     <!-- 5. TAB 5: SOH & ROUND-TRIP EFFICIENCY -->
     <section id="tab-content-soh" class="tab-content" style="display: none;">
-      <div class="analytics-header">
+      <div class="analytics-header" style="display: flex; justify-content: space-between; align-items: center;">
         <div class="analytics-title-group">
           <h2 class="analytics-title">🔋 สุขภาพแบตเตอรี่ & ประสิทธิภาพการอัดประจุ (SOH & Round-trip Efficiency)</h2>
           <p class="analytics-subtitle">ประเมินความเสื่อมของแพ็คแบตเตอรี่เทียบ Capacity ตอนใหม่
             และวิเคราะห์อัตราสูญเสียพลังงานในแต่ละวัน</p>
+        </div>
+        <div class="analytics-actions">
+          <button type="button" class="btn-primary" id="btn-refresh-soh" onclick="loadSohEfficiencyData()" style="padding: 6px 14px; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 4px;">
+            <span>🔄 รีเฟรชข้อมูล</span>
+          </button>
         </div>
       </div>
 
@@ -504,7 +509,7 @@
           <div class="soh-card-info">
             <span class="soh-card-label">ประมาณการอายุใช้งานคงเหลือ</span>
             <div class="soh-card-value" id="soh-lifespan-val">-- ปี</div>
-            <div class="soh-card-sub" id="soh-lifespan-sub">จนถึงระดับ SOH 70%</div>
+            <div class="soh-card-sub" id="soh-lifespan-sub">จนถึงระดับ SOH 80%</div>
           </div>
         </div>
       </div>

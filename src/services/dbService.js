@@ -130,13 +130,23 @@ function insertLog(data, source) {
   }
 
   // คำนวณ cell voltage min/max/diff จาก cellData
-  const cellData = data.cellData || {};
+  let cellData = data.cellData || {};
+  let cellKeys = Object.keys(cellData).filter(k => /^cell\d+V$/.test(k));
+  if (cellKeys.length === 0) {
+    try {
+      const { state } = require('../state');
+      if (state.bmsData && state.bmsData.cellData) {
+        cellData = state.bmsData.cellData;
+        cellKeys = Object.keys(cellData).filter(k => /^cell\d+V$/.test(k));
+      }
+    } catch (_) {}
+  }
+
   let cellVoltMin = null;
   let cellVoltMax = null;
   let cellVoltDiff = null;
   let cellVoltMinIdx = null;
   let cellVoltMaxIdx = null;
-  const cellKeys = Object.keys(cellData).filter(k => /^cell\d+V$/.test(k));
   if (cellKeys.length > 0) {
     let minV = Infinity, maxV = -Infinity;
     let minI = -1, maxI = -1;
@@ -159,12 +169,23 @@ function insertLog(data, source) {
 
   // สร้างอาร์เรย์แรงดันไฟฟ้าของแต่ละเซลล์ (0..15)
   const cellVoltages = [];
+  const cellWireResistances = [];
   for (let i = 0; i < 16; i++) {
     const v = cellData[`cell${i}V`];
     cellVoltages.push(typeof v === 'number' && v > 0 && v < 6.0 ? Math.round(v * 1000) / 1000 : null);
+    const r = cellData[`cell${i}R`];
+    cellWireResistances.push(typeof r === 'number' && r > 0 ? Math.round(r * 1000) / 1000 : null);
   }
 
-  const temps = data.tempSensorValues || {};
+  let temps = data.tempSensorValues || {};
+  if (temps.NTC0 == null && temps.NTC1 == null) {
+    try {
+      const { state } = require('../state');
+      if (state.bmsData && state.bmsData.tempSensorValues) {
+        temps = state.bmsData.tempSensorValues;
+      }
+    } catch (_) {}
+  }
   const doc = {
     timestamp: new Date().toISOString(),
     source: source || 'real',
@@ -181,16 +202,28 @@ function insertLog(data, source) {
     cellVoltMinIdx: cellVoltMinIdx, // เซลล์ที่มีแรงดันต่ำสุด
     cellVoltMaxIdx: cellVoltMaxIdx, // เซลล์ที่มีแรงดันสูงสุด
     cellVoltages: cellVoltages,     // อาร์เรย์แรงดันไฟฟ้าครบทั้ง 16 เซลล์ [v0, v1, ..., v15]
+    cellWireResistances: cellWireResistances, // อาร์เรย์ความต้านทานขั้วสาย [r0, r1, ..., r15]
     tempNTC0: temps.NTC0 !== undefined ? temps.NTC0 : null, // MOS Temp
     tempNTC1: temps.NTC1 !== undefined ? temps.NTC1 : null, // Battery T1
-    tempNTC2: temps.NTC2 !== undefined ? temps.NTC2 : null, // Battery T2
+    packRateCap: data.packRateCap !== undefined ? data.packRateCap : (config.BATTERY_NOMINAL_CAP_AH || 314),
+    packBalCap: data.packBalCap !== undefined ? data.packBalCap : null,
+    packCycleCap: (data.packCycleCap !== undefined && data.packCycleCap > 0) ? data.packCycleCap : (config.BATTERY_CYCLE_CAP_AH || 6672),
+    packNumberOfCells: data.packNumberOfCells || 16,
+    packNumberCycles: (typeof data.packNumberCycles === 'number' && data.packNumberCycles >= 0 && data.packNumberCycles < 2000)
+      ? data.packNumberCycles
+      : Math.round(((config.BATTERY_CYCLE_CAP_AH || 6672) / (config.BATTERY_NOMINAL_CAP_AH || 314)) * 10) / 10,
     isCharging: (data.FETStatus && data.FETStatus.charging) || false,
     isDischarging: (data.FETStatus && data.FETStatus.discharging) || false,
     isBalancing: (data.FETStatus && data.FETStatus.balancing) || false
   };
 
   db.insert(doc, (err) => {
-    if (err) console.error('[DB] Insert failed:', err.message);
+    if (err) {
+      console.error('[DB] Insert failed:', err.message);
+    } else {
+      // เคลียร์แคชสรุปผล (SOH & Efficiency, Daily Summary) ให้คำนวณใหม่เมื่อมีข้อมูลใหม่เข้ามา
+      cache.invalidatePrefix('summary:');
+    }
   });
 }
 
@@ -614,7 +647,7 @@ async function getSohAndEfficiencyData() {
     dailyTable: dailyTable.reverse() // ล่าสุดขึ้นก่อน
   };
 
-  cache.set(cacheKey, result, 60000); // แคชไว้ 60 วินาที
+  cache.set(cacheKey, result, 15000); // แคชไว้ 15 วินาที
   return result;
 }
 
