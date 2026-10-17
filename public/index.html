@@ -5,8 +5,34 @@
   <meta charset="UTF-8">
   <meta name="description" content="JK BMS MONITOR by. numchok jantadung" />
   <meta name="author" content="_jantadung" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>ระบบตรวจสอบสถานะ JK BMS เรียลไทม์ (JK BMS MONITOR)</title>
+
+  <!-- ================= PWA & Standalone App Configuration ================= -->
+  <!-- รองรับ iPad / iPhone: เปิดเป็นแอพเต็มจอ ไม่มี URL bar / กรอบเบราว์เซอร์ Safari ครอบ -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Numchok BMS">
+
+  <!-- รองรับ Android & Desktop Chrome / Edge Install -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#06131d">
+  <meta name="application-name" content="Numchok BMS">
+  <meta name="msapplication-TileColor" content="#06131d">
+  <meta name="msapplication-TileImage" content="icons/icon-192.png">
+
+  <!-- ไอคอนสำหรับบันทึกลงหน้าจอ iPad / iPhone (ต้องเป็น rel="apple-touch-icon") -->
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+
+  <!-- ไอคอน Favicon สำหรับ Desktop & เบราว์เซอร์ทั่วไป -->
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+  <link rel="shortcut icon" href="icons/favicon.png">
+
+  <!-- Web App Manifest (PWA) -->
+  <link rel="manifest" href="manifest.json">
   <!-- Google Fonts Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +43,7 @@
   <link rel="stylesheet" href="style.css?v=1.3.0">
   <script>
     window.currentEffScope = 'all';
-    window.setEfficiencyScope = function(scope) {
+    window.setEfficiencyScope = function (scope) {
       window.currentEffScope = scope || 'all';
       const isMonth = window.currentEffScope === 'month';
       const bAll = document.getElementById('btn-eff-scope-all');
@@ -460,7 +486,8 @@
             และวิเคราะห์อัตราสูญเสียพลังงานในแต่ละวัน</p>
         </div>
         <div class="analytics-actions">
-          <button type="button" class="btn-primary" id="btn-refresh-soh" onclick="loadSohEfficiencyData()" style="padding: 6px 14px; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 4px;">
+          <button type="button" class="btn-primary" id="btn-refresh-soh" onclick="loadSohEfficiencyData()"
+            style="padding: 6px 14px; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 4px;">
             <span>🔄 รีเฟรชข้อมูล</span>
           </button>
         </div>
@@ -519,11 +546,14 @@
         <div class="eff-header-row">
           <div>
             <h3 class="eff-title">⚡ ประสิทธิภาพพลังงานไป-กลับ (Round-trip Efficiency) & อัตราสูญเสียพลังงาน</h3>
-            <div class="eff-scope-desc" id="eff-scope-desc">📊 ขอบเขตข้อมูล: <strong>สะสมทั้งหมดตลอดประวัติ (All-Time Total)</strong></div>
+            <div class="eff-scope-desc" id="eff-scope-desc">📊 ขอบเขตข้อมูล: <strong>สะสมทั้งหมดตลอดประวัติ (All-Time
+                Total)</strong></div>
           </div>
           <div class="eff-scope-switch">
-            <button type="button" class="eff-scope-btn active" id="btn-eff-scope-all" onclick="setEfficiencyScope('all')">🌐 สะสมทั้งหมด (All-Time)</button>
-            <button type="button" class="eff-scope-btn" id="btn-eff-scope-month" onclick="setEfficiencyScope('month')">📅 เฉพาะเดือนนี้ (This Month)</button>
+            <button type="button" class="eff-scope-btn active" id="btn-eff-scope-all"
+              onclick="setEfficiencyScope('all')">🌐 สะสมทั้งหมด (All-Time)</button>
+            <button type="button" class="eff-scope-btn" id="btn-eff-scope-month"
+              onclick="setEfficiencyScope('month')">📅 เฉพาะเดือนนี้ (This Month)</button>
           </div>
         </div>
 
@@ -562,7 +592,9 @@
               <span class="eff-stat-label">ค่าคงที่อ้างอิง (.env):</span>
               <div class="eff-badges-wrapper">
                 <span class="eff-rate-badge" id="eff-rate-badge" title="อัตราค่าไฟฟ้า">4.50 ฿/kWh</span>
-                <span class="eff-co2-badge" id="eff-co2-badge" title="ค่าสัมประสิทธิ์การปล่อยก๊าซเรือนกระจกเฉลี่ย (Thailand Grid Emission Factor)">0.4999 kgCO2/kWh</span>
+                <span class="eff-co2-badge" id="eff-co2-badge"
+                  title="ค่าสัมประสิทธิ์การปล่อยก๊าซเรือนกระจกเฉลี่ย (Thailand Grid Emission Factor)">0.4999
+                  kgCO2/kWh</span>
               </div>
             </div>
           </div>
@@ -600,7 +632,8 @@
               <div class="eff-eco-icon">🌱</div>
               <div class="eff-eco-info">
                 <div class="eff-eco-title">การชดเชยคาร์บอน (Carbon Offset / Clean Energy)</div>
-                <div class="eff-eco-desc">พลังงานสะอาดที่จ่ายออกถูกนำไปใช้ทดแทนไฟฟ้าจากสายส่ง ช่วยลดการปล่อยก๊าซเรือนกระจกจริง</div>
+                <div class="eff-eco-desc">พลังงานสะอาดที่จ่ายออกถูกนำไปใช้ทดแทนไฟฟ้าจากสายส่ง
+                  ช่วยลดการปล่อยก๊าซเรือนกระจกจริง</div>
               </div>
             </div>
           </div>
